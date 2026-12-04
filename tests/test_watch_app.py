@@ -52,4 +52,27 @@ def test_html_render_has_receipt_anchors_and_attribution(settings, fake):
     page = render_report(_report(settings, fake))
     assert "href='#R3'" in page and "id='R3'" in page
     assert "CoinGecko" in page and "not financial advice" in page.lower()
-    assert "<script" not in page
+    assert "<script src" not in page          # only the small inline playground script, no external JS
+    assert "Try to fool the gate" in page and "/api/evidence/" in page
+
+
+def test_playground_endpoint_blocks_edits_and_evidence_downloads(settings, fake):
+    import json as _json
+
+    from receipts import app as webapp
+
+    cg, rpc = clients(settings, fake)
+    rep = agent.run_report(BONK, settings, cg, rpc, writer="deterministic", include_raw=True)
+    webapp._remember(rep)
+    fdv = next(r for r in rep["receipts"] if r["field"].endswith("fdv_usd"))
+    ok = webapp.gate_check(rep["report_id"], webapp.GateRequest(text=rep["grounding"]["published"]))
+    assert ok["blocked"] == 0 and ok["numbers_verified"] == ok["numbers_total"] > 0
+    bad = webapp.gate_check(rep["report_id"],
+                            webapp.GateRequest(text=f"FDV is $999M [{fdv['id']}].\nVolume was $5M."))
+    assert bad["blocked"] == 2
+    assert {n["status"] for s in bad["sentences"] for n in s["numbers"]} == {"mismatch", "uncited"}
+    resp = webapp.evidence(rep["report_id"])
+    body = _json.loads(resp.body)
+    assert "raw" in body and "attachment" in resp.headers["content-disposition"]
+    from receipts.verify import verify_bundle
+    assert verify_bundle(body).ok

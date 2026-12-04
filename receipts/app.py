@@ -2,15 +2,40 @@
 from __future__ import annotations
 
 import html
+import json
 import re
+from collections import OrderedDict
+from threading import Lock
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
 
+from . import grounding
 from .agent import run_report, valid_mint
 from .config import load_settings
-from .ledger import Receipt
+from .ledger import Ledger, Receipt
 from .memo import fmt_value
+
+# Recent reports (with raw evidence) for the gate playground and evidence download.
+_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+_CACHE_MAX = 64
+_LOCK = Lock()
+
+
+def _remember(rep: dict) -> None:
+    with _LOCK:
+        _CACHE[rep["report_id"]] = rep
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
+
+
+def _recall(report_id: str) -> dict:
+    with _LOCK:
+        rep = _CACHE.get(report_id)
+    if rep is None:
+        raise HTTPException(status_code=404, detail="report expired; run the token again")
+    return rep
 
 app = FastAPI(title="Receipts", version="0.1.0",
               description="Solana token due diligence where every number has a receipt.")
@@ -37,7 +62,11 @@ button{padding:10px 16px;border:0;border-radius:8px;background:var(--ink);color:
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 td code{font-size:12px}.sev-high{color:var(--bad);font-weight:600}.sev-medium{color:var(--warn);font-weight:600}
 .sev-ok{color:var(--ok)}.muted{color:var(--muted);font-size:13px}footer{margin-top:30px;color:var(--muted);font-size:13px}
-tr:target{background:#fff9db}
+tr:target{background:#fff9db}.scroll{overflow-x:auto}
+textarea{width:100%;min-height:150px;padding:10px;border:1px solid var(--line);border-radius:8px;font:14px/1.5 ui-monospace,Consolas,monospace}
+.res{margin-top:10px;font-size:14px}.res div{padding:6px 10px;margin:4px 0;border-radius:6px}
+.v{background:#e8f5ee;border-left:3px solid var(--ok)}.x{background:#fff7f6;border-left:3px solid var(--bad)}
+.why{display:block;color:var(--muted);font-size:12px}
 """
 
 
@@ -54,8 +83,10 @@ def _form(value: str = "") -> str:
     ex = " ".join(f"<a href='/report?mint={m}'>{k}</a>" for k, m in EXAMPLES.items())
     return (f"<h1>Receipts</h1><p class=sub>Solana token due diligence where every number has a receipt. "
             f"Numbers that can't be matched to CoinGecko or on-chain data are blocked before you see them.</p>"
-            f"<form action='/report'><input type=text name=mint placeholder='Solana token mint address' "
-            f"value='{html.escape(value)}' required><button>Check token</button></form>"
+            f"<form action='/report' onsubmit=\"var b=this.querySelector('button');b.disabled=true;"
+            f"b.textContent='Gathering evidence…'\"><input type=text name=mint "
+            f"placeholder='Solana token mint address' value='{html.escape(value)}' required>"
+            f"<button>Check token</button></form>"
             f"<p class='ex muted'>Try: {ex}</p>")
 
 
@@ -83,11 +114,17 @@ def render_report(rep: dict) -> str:
         r = Receipt(**d)
         src = (f"<a href='{html.escape(r.url)}' target=_blank rel=noopener>{html.escape(r.source)}</a>"
                if r.url.startswith("http") else html.escape(r.source))
-        extra = f"<br><span class=muted>{html.escape(r.formula)} from {', '.join(r.inputs)}</span>" if r.formula else ""
-        rows.append(f"<tr id='{r.id}'><td><b>{r.id}</b></td><td>{src}<br><code>{html.escape(r.endpoint)}</code></td>"
-                    f"<td><code>{html.escape(r.field)}</code>{extra}</td><td>{html.escape(fmt_value(r))}</td>"
-                    f"<td class=muted style='white-space:nowrap'>"
-                    f"{html.escape(r.fetched_at.replace('T', ' ')[:16])}Z</td></tr>")
+        if r.formula:
+            extra = (f"<br><span class=muted>{html.escape(r.formula)}"
+                     f"{' from ' + ', '.join(r.inputs) if r.inputs else ''}</span>")
+        elif r.response_sha256:
+            extra = f"<br><span class=muted title='SHA-256 of the raw response'>sha256 {r.response_sha256[:12]}…</span>"
+        else:
+            extra = ""
+        when = html.escape(r.fetched_at.replace("T", " ")[:16]) + "Z"
+        rows.append(f"<tr id='{r.id}'><td><b>{r.id}</b></td><td>{src}<br><code>{html.escape(r.endpoint)}</code>"
+                    f"<br><span class=muted>{when}</span></td>"
+                    f"<td><code>{html.escape(r.field)}</code>{extra}</td><td>{html.escape(fmt_value(r))}</td></tr>")
     errs = "".join(f"<li>{html.escape(e)}</li>" for e in rep["errors"] + rep.get("notes", []))
     score = f"{g['numbers_verified']}/{g['numbers_total']} numbers verified"
     body = (
@@ -95,17 +132,49 @@ def render_report(rep: dict) -> str:
         f"<div class=card><h2 style='margin-top:0'>{name}</h2><div class=badges>"
         f"<span class='risk-{rep['risk_level']}'>Risk: {rep['risk_level']}</span>"
         f"<span>Grounding: {score}</span><span>Writer: {html.escape(rep['memo_writer'])}</span>"
-        f"<span>CoinGecko: {html.escape(rep['coingecko_mode'])}</span></div>"
+        f"<span>CoinGecko: {html.escape(rep['coingecko_mode'])}</span>"
+        + (f"<span class='risk-ELEVATED' title='{html.escape('; '.join(rep['partial_evidence']))}'>"
+           f"Partial evidence: {len(rep['partial_evidence'])} source(s) unavailable, see Notes</span>"
+           if rep.get("partial_evidence") else "") +
+        "</div>"
         f"<div class=memo>{memo}</div>{blocked}</div>"
-        f"<h2>Checks</h2><div class=card><table><tr><th>Severity</th><th>Finding</th><th>Receipts</th></tr>"
+        + _playground(rep) +
+        f"<h2>Checks</h2><div class='card scroll'><table><tr><th>Severity</th><th>Finding</th><th>Receipts</th></tr>"
         f"{findings}</table></div>"
-        f"<h2>Receipts</h2><div class=card><table><tr><th>ID</th><th>Source</th><th>Field</th><th>Value</th>"
-        f"<th>Fetched (UTC)</th></tr>{''.join(rows)}</table></div>"
+        f"<h2>Receipts</h2><div class='card scroll'><table><tr><th>ID</th><th>Source · fetched (UTC)</th>"
+        f"<th>JSON pointer / provenance</th><th>Value</th></tr>{''.join(rows)}</table></div>"
         + (f"<h2>Notes</h2><div class=card><ul class=muted>{errs}</ul></div>" if errs else "")
         + f"<p class=muted>Mint <code>{html.escape(rep['mint'])}</code> · generated {html.escape(rep['generated_at'])}"
           f" · <a href='/api/report/{html.escape(rep['mint'])}'>JSON</a>"
+          f" · <a href='/api/evidence/{rep['report_id']}'>Evidence bundle</a>"
+          f" (verify offline: <code>python -m receipts verify bundle.json</code>)"
           f" · <a href='/report?mint={html.escape(rep['mint'])}&gate_test=true'>Run gate test</a></p>")
     return _page(body, f"Receipts: {rep.get('symbol') or rep['mint'][:6]}")
+
+
+def _playground(rep: dict) -> str:
+    rid = rep["report_id"]
+    text = html.escape(rep["grounding"]["published"])
+    return (
+        "<h2>Try to fool the gate</h2><div class=card><p class=muted style='margin-top:0'>"
+        "Edit the memo: change a number, delete a citation, or add a claim. The gate re-checks it "
+        "against this report's receipts.</p>"
+        f"<textarea id=gt aria-label='Memo text to check'>{text}</textarea>"
+        "<p><button id=gb type=button>Check with the gate</button> <span id=gs class=muted></span></p>"
+        "<div id=go class=res></div></div>"
+        "<script>(function(){var b=document.getElementById('gb'),t=document.getElementById('gt'),"
+        "o=document.getElementById('go'),s=document.getElementById('gs');"
+        "b.onclick=function(){s.textContent='Checking…';"
+        f"fetch('/api/gate/{rid}',{{method:'POST',headers:{{'Content-Type':'application/json'}},"
+        "body:JSON.stringify({text:t.value})}).then(function(r){return r.json().then(function(d){"
+        "if(!r.ok){s.textContent=d.detail||'error';return;}"
+        "s.textContent=d.numbers_verified+'/'+d.numbers_total+' numbers verified, '+d.blocked+' sentence(s) blocked';"
+        "o.innerHTML='';d.sentences.forEach(function(x){var e=document.createElement('div');"
+        "e.className=x.ok?'v':'x';e.textContent=(x.ok?'✓ ':'✗ BLOCKED: ')+x.sentence;"
+        "x.numbers.filter(function(n){return n.status!=='verified'}).forEach(function(n){"
+        "var w=document.createElement('span');w.className='why';"
+        "w.textContent=n.text+' → '+(n.status==='uncited'?'no receipt cited':'does not match the cited receipt(s)');"
+        "e.appendChild(w);});o.appendChild(e);});});});};})();</script>")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -118,14 +187,44 @@ def report_page(mint: str = Query(..., min_length=32, max_length=44), gate_test:
     mint = mint.strip()
     if not valid_mint(mint):
         return _page(_form(mint) + "<p class=sev-high>That doesn't look like a Solana mint address.</p>")
-    return render_report(run_report(mint, load_settings(), gate_test=gate_test))
+    rep = run_report(mint, load_settings(), gate_test=gate_test, include_raw=True)
+    _remember(rep)
+    return render_report(rep)
 
 
 @app.get("/api/report/{mint}")
 def report_json(mint: str) -> dict:
     if not valid_mint(mint):
         raise HTTPException(status_code=422, detail="invalid Solana mint address")
-    return run_report(mint, load_settings())
+    rep = run_report(mint, load_settings(), include_raw=True)
+    _remember(rep)
+    return {k: v for k, v in rep.items() if k != "raw"}
+
+
+class GateRequest(BaseModel):
+    text: str = Field(..., max_length=20_000)
+
+
+@app.post("/api/gate/{report_id}")
+def gate_check(report_id: str, req: GateRequest) -> dict:
+    rep = _recall(report_id)
+    res = grounding.check(req.text, Ledger.from_list(rep["receipts"]))
+    return {
+        "numbers_total": res.numbers_total,
+        "numbers_verified": res.numbers_verified,
+        "blocked": len(res.blocked),
+        "sentences": [{"sentence": s.sentence, "ok": s.ok,
+                       "numbers": [{"text": n.text, "status": n.status, "matched": n.matched} for n in s.numbers]}
+                      for s in res.sentences],
+    }
+
+
+@app.get("/api/evidence/{report_id}")
+def evidence(report_id: str) -> JSONResponse:
+    rep = _recall(report_id)
+    name = f"receipts-{(rep.get('symbol') or rep['mint'][:6]).lower()}-{report_id}.json"
+    return JSONResponse(json.loads(json.dumps(rep, default=str)),
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/healthz")

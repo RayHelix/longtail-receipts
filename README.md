@@ -1,5 +1,7 @@
 # Receipts
 
+[![tests](https://github.com/RayHelix/longtail-receipts/actions/workflows/tests.yml/badge.svg)](https://github.com/RayHelix/longtail-receipts/actions/workflows/tests.yml)
+
 **Solana token due diligence where every number has a receipt.**
 
 Paste a Solana token mint address. The agent gathers evidence from the CoinGecko API and the Solana chain, runs deterministic risk checks, and writes a short memo. Then a **grounding gate** checks every number in that memo against the evidence ledger. If a number doesn't match a receipt, the sentence is blocked before you see it.
@@ -19,9 +21,13 @@ AI agents that talk about tokens are only useful if their numbers are real. Link
    - with a matching value (±1.1% for display rounding),
    - and a compatible unit ($ vs % vs count), with the sign preserved.
 4. **Cross-source verification.** CoinGecko's view is checked against the Solana chain directly: mint and freeze authority, and total supply.
-5. **It stops at the alert.** Watch mode monitors tokens on its own and reports changes. It never trades, signs or moves funds.
+5. **Provenance you can check offline.** Every raw API response is fingerprinted with SHA-256, and every direct receipt records the JSON pointer it was read from. Download the evidence bundle from any report, then run `python -m receipts verify bundle.json`, with no network. It:
+   - re-hashes every raw response,
+   - **re-derives each receipt from the raw data**,
+   - and re-runs the gate to reproduce the published memo.
+6. **It stops at the alert.** Watch mode monitors tokens on its own and reports changes. It never trades, signs or moves funds.
 
-![Gate test: two injected false claims are blocked](docs/screenshots/3-gate-test-blocks-false-claims.jpg)
+![Try to fool the gate: an edited FDV and an unsourced claim are blocked](docs/screenshots/5-gate-playground.jpg)
 
 ## Quick start (about 2 minutes, no API keys needed)
 
@@ -40,17 +46,34 @@ Without a key, Receipts uses CoinGecko's public endpoints, which are rate-limite
 ```bash
 python -m receipts report DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263        # memo + receipts
 python -m receipts report <MINT> --json                                       # full machine-readable report
+python -m receipts report <MINT> --bundle out.json && python -m receipts verify out.json
 python -m receipts watch <MINT> <MINT> --interval 300                         # autonomous watch, alerts only
 python -m receipts watch <MINT> --once                                        # one cycle (cron-friendly)
 ```
 
 ### See the gate work
 
-Open `/report?mint=<MINT>&gate_test=true` (or click **Run gate test** under any report). It injects two clearly labelled false sentences into a real report:
-- one has a number with no citation,
-- one cites a real receipt with a value 10× too large.
+- **Try to fool the gate.** Every report page has an editable copy of the memo. Change a number, drop a citation or add a claim, then press **Check with the gate**. Each sentence comes back verified or blocked, with the reason ("no receipt cited" or "does not match the cited receipt(s)"). Checks run against that report's receipts (`POST /api/gate/{report_id}`).
+- **Gate test.** Open `/report?mint=<MINT>&gate_test=true`, or click **Run gate test** under any report. It injects two clearly labelled false sentences into a real report: one has a number with no citation, and one cites a real receipt with a value 10× too large. Both are blocked.
 
-Both are blocked, and the reason is shown.
+![Gate test: two injected false claims are blocked](docs/screenshots/3-gate-test-blocks-false-claims.jpg)
+
+### Verify a report offline
+
+```bash
+python -m receipts report <MINT> --bundle bonk.json     # or click "Evidence bundle" on a report page
+python -m receipts verify bonk.json                     # no network needed
+# VERIFIED: 5 raw responses hash-checked, 35 receipts re-derived from raw data,
+#           8 derived receipts checked, gate re-run 14/14 (matches)
+```
+
+Edit any raw response, receipt value or memo line in the bundle, and `verify` fails, naming the problem. The test suite checks all three kinds of tampering.
+
+### Reliability
+
+- All sources are fetched in parallel. The optional `getTokenLargestAccounts` call, which public RPCs usually rate-limit, fails fast instead of retrying. A report takes about 2–3 s on public endpoints.
+- The same token's raw evidence is reused for 90 s (`RECEIPTS_CACHE_TTL`, 0 turns it off). Repeat clicks then stay consistent and within public rate limits, and the original fetch time is kept.
+- If a required source fails (for example a rate-limited pools call), the report shows a **Partial evidence** badge, and Notes lists what is missing. What *is* shown is still fully gated.
 
 ### Optional: Claude-written memos
 
@@ -107,9 +130,9 @@ The chain is the source of truth. If CoinGecko and the chain disagree on an auth
 ## Architecture
 
 ```
-mint ─▶ collect.py ──▶ Ledger (receipts R1..Rn: source, endpoint, field, value, unit, time)
-        │  CoinGecko API (onchain + coins)      ▲
-        │  Solana RPC (getAccountInfo, …)       │ derived receipts keep formula + inputs
+mint ─▶ collect.py ─ parallel fetch ─▶ raw responses (SHA-256) ─▶ Ledger (R1..Rn)
+        │  CoinGecko API (onchain + coins)        each direct receipt = raw_key + JSON pointer + hash
+        │  Solana RPC (getAccountInfo, …)         derived receipts keep formula + inputs
         ▼                                        │
       checks.py (deterministic findings → cite receipts)
         ▼
@@ -117,16 +140,17 @@ mint ─▶ collect.py ──▶ Ledger (receipts R1..Rn: source, endpoint, fiel
         ▼
       grounding.py (gate: cited? value matches? unit? sign?) ──▶ published memo + blocked list
         ▼
-      app.py (FastAPI HTML + JSON) · __main__.py (CLI) · watch.py (diff state → alerts/webhook)
+      app.py (FastAPI HTML + JSON + gate playground) · __main__.py (CLI) · watch.py (alerts/webhook)
+      verify.py (offline: re-hash raw, re-derive receipts, re-run gate)
 ```
 
 ## Tests
 
 ```bash
-python -m pytest -q        # 18 tests, offline (recorded fixtures), about 2 s
+python -m pytest -q        # 26 tests, offline (recorded fixtures), about 1 s
 ```
 
-The tests cover:
+CI runs the suite on Python 3.10–3.13 on every push, and checks that the app starts and serves `/healthz`. The tests cover:
 - the gate: verified, uncited, wrong value, wrong unit and wrong sign, plus windows, ranks, dates and quoted names that are not claims;
 - a fully grounded fixture report;
 - a synthetic high-risk token where the chain contradicts CoinGecko;
@@ -134,6 +158,10 @@ The tests cover:
 - a simulated Claude memo with invented numbers, which is blocked;
 - the fallback when Claude fails;
 - API-key leakage, for both the CoinGecko key and an RPC URL key;
+- **evidence-bundle verification and tamper detection** (raw response, receipt value, memo);
+- the playground endpoint and evidence download;
+- the evidence cache;
+- partial-evidence flagging;
 - watch-mode alerts and failure isolation;
 - HTML anchors and attribution.
 

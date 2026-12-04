@@ -48,7 +48,7 @@ class FakeHTTP:
             return self.data["token"]
         raise AssertionError(f"unexpected URL {url}")
 
-    def post(self, url, payload, timeout=30):
+    def post(self, url, payload, timeout=30, retries=4):
         self.calls.append((url, payload))
         res = self.data[payload["method"]]
         return res
@@ -56,7 +56,7 @@ class FakeHTTP:
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(state_dir=str(tmp_path / "state"))
+    return Settings(state_dir=str(tmp_path / "state"), cache_ttl=0)
 
 
 @pytest.fixture

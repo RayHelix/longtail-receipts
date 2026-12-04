@@ -43,6 +43,7 @@ class Settings:
     alert_webhook_url: str = ""
     state_dir: str = ".receipts_state"
     http_timeout: float = 30.0
+    cache_ttl: float = 90.0              # seconds to reuse raw evidence for the same token (0 = off)
     thresholds: Thresholds = field(default_factory=Thresholds)
 
 
@@ -57,4 +58,5 @@ def load_settings() -> Settings:
         llm_model=os.getenv("RECEIPTS_LLM_MODEL", "claude-opus-5-5").strip(),
         alert_webhook_url=os.getenv("ALERT_WEBHOOK_URL", "").strip(),
         state_dir=os.getenv("RECEIPTS_STATE_DIR", ".receipts_state").strip(),
+        cache_ttl=float(os.getenv("RECEIPTS_CACHE_TTL", "90") or 0),
     )

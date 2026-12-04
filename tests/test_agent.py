@@ -128,6 +128,41 @@ def test_key_modes_and_no_key_leak(fake):
     assert "SECRET123" not in blob and "RPCSECRET" not in blob
 
 
+def test_evidence_cache_reuses_hashed_responses(tmp_path):
+    s = Settings(state_dir=str(tmp_path), cache_ttl=60)
+    fake = FakeHTTP()
+    cg, rpc = clients(s, fake)
+    mint = "So11111111111111111111111111111111111111112"   # distinct key so other tests can't collide
+    first = agent.run_report(mint, s, cg, rpc, writer="deterministic")
+    n_calls = len(fake.calls)
+    second = agent.run_report(mint, s, cg, rpc, writer="deterministic")
+    assert len(fake.calls) == n_calls + 1          # only the uncached optional RPC call (it failed) repeats
+    assert first["raw_sha256"] == second["raw_sha256"]
+    f1 = {r["id"]: r["fetched_at"] for r in first["receipts"] if r["source"] != "Derived"}
+    f2 = {r["id"]: r["fetched_at"] for r in second["receipts"] if r["source"] != "Derived"}
+    assert f1 == f2
+
+
+def test_missing_required_source_is_flagged_partial(settings):
+    from receipts.http import FetchError
+
+    fake = FakeHTTP()
+    real_get = fake.get
+
+    def flaky(url, headers=None, timeout=30):
+        if url.split("?")[0].endswith("/pools"):
+            raise FetchError("429 from pools")
+        return real_get(url, headers, timeout)
+
+    fake.get = flaky
+    cg, rpc = clients(settings, fake)
+    rep = agent.run_report(BONK, settings, cg, rpc, writer="deterministic")
+    assert rep["partial_evidence"] == ["CoinGecko onchain pools"]
+    assert rep["grounding"]["blocked"] == []          # what is shown is still fully grounded
+    from receipts.app import render_report
+    assert "Partial evidence" in render_report(rep)
+
+
 def test_invalid_mint_rejected(settings):
     import pytest
     with pytest.raises(ValueError):

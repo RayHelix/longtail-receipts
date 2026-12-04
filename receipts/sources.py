@@ -78,15 +78,20 @@ class SolanaRPC:
         # Never expose RPC URLs that may embed API keys (e.g. ?api-key=...)
         return self.url.split("?")[0]
 
-    def call(self, method: str, params: list) -> Any:
+    def raw(self, method: str, params: list, retries: int = 4) -> dict:
+        """Full JSON-RPC response (kept as evidence); raises on RPC errors."""
         data = self._post(self.url, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                          timeout=self.timeout)
+                          timeout=self.timeout, retries=retries)
         if "error" in data:
             raise http.FetchError(f"RPC {method}: {data['error'].get('message')}")
-        return data["result"]
+        return data
+
+    def call(self, method: str, params: list, retries: int = 4) -> Any:
+        return self.raw(method, params, retries)["result"]
 
     def mint_account(self, mint: str) -> dict:
-        return self.call("getAccountInfo", [mint, {"encoding": "jsonParsed"}])
+        return self.raw("getAccountInfo", [mint, {"encoding": "jsonParsed"}])
 
     def largest_accounts(self, mint: str) -> dict:
-        return self.call("getTokenLargestAccounts", [mint])
+        # Optional cross-check; public RPCs often rate-limit it, so fail fast instead of retrying.
+        return self.raw("getTokenLargestAccounts", [mint], retries=0)

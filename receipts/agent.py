@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import datetime, timezone
 
 from . import grounding
@@ -29,7 +30,7 @@ def gate_test_sentences(ev) -> list[str]:
 
 def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None = None,
                rpc: SolanaRPC | None = None, writer: str | None = None,
-               gate_test: bool = False) -> dict:
+               gate_test: bool = False, include_raw: bool = False) -> dict:
     s = settings or load_settings()
     if not valid_mint(mint):
         raise ValueError("Not a valid Solana mint address (base58, 32-44 chars).")
@@ -54,7 +55,8 @@ def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None
         memo_raw = memo_raw + "\n" + "\n".join(gate_test_sentences(ev))
         notes.append("Gate test: two deliberately false sentences were injected to demonstrate blocking.")
     report = grounding.check(memo_raw, ev.ledger)
-    return {
+    out = {
+        "report_id": uuid.uuid4().hex[:12],
         "mint": mint,
         "name": ev.val("name"),
         "symbol": ev.val("symbol"),
@@ -68,5 +70,12 @@ def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None
         "receipts": ev.ledger.to_list(),
         "metrics": {k: ev.val(k) for k in ("price", "liquidity", "fdv", "top10_cg", "holders")},
         "errors": ev.errors,
+        # Required sources that failed (optional calls and "not listed" 404s don't count).
+        "partial_evidence": [e.split(":")[0] for e in ev.errors
+                             if "(optional)" not in e and " 404 " not in f" {e} "],
         "notes": notes,
+        "raw_sha256": {k: v["sha256"] for k, v in ev.raw.items()},
     }
+    if include_raw:
+        out["raw"] = ev.raw
+    return out

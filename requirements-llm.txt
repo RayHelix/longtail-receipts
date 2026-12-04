@@ -1,0 +1,2 @@
+# Optional: Claude-written memos (RECEIPTS_LLM=on). The grounding gate still verifies every number.
+anthropic>=1.0

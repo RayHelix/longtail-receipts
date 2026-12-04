@@ -27,7 +27,7 @@ AI agents that talk about tokens are only useful if their numbers are real. Link
    - and re-runs the gate to reproduce the published memo.
 6. **It stops at the alert.** Watch mode monitors tokens on its own and reports changes. It never trades, signs or moves funds.
 
-![Try to fool the gate: an edited FDV and an unsourced claim are blocked](docs/screenshots/5-gate-playground.jpg)
+![Try to fool the gate: an edited FDV and an unsourced claim are blocked](docs/screenshots/4-gate-playground.jpg)
 
 ## Quick start (about 2 minutes, no API keys needed)
 
@@ -56,7 +56,7 @@ python -m receipts watch <MINT> --once                                        # 
 - **Try to fool the gate.** Every report page has an editable copy of the memo. Change a number, drop a citation or add a claim, then press **Check with the gate**. Each sentence comes back verified or blocked, with the reason ("no receipt cited" or "does not match the cited receipt(s)"). Checks run against that report's receipts (`POST /api/gate/{report_id}`).
 - **Gate test.** Open `/report?mint=<MINT>&gate_test=true`, or click **Run gate test** under any report. It injects two clearly labelled false sentences into a real report: one has a number with no citation, and one cites a real receipt with a value 10× too large. Both are blocked.
 
-![Gate test: two injected false claims are blocked](docs/screenshots/3-gate-test-blocks-false-claims.jpg)
+![Gate test: two injected false claims are blocked](docs/screenshots/2-gate-test-blocks-false-claims.jpg)
 
 ### Verify a report offline
 
@@ -175,9 +175,9 @@ CI runs the suite on Python 3.10–3.13 on every push, and checks that the app s
 
 ## Screenshots
 
-| | |
-|---|---|
-| ![BONK low risk](docs/screenshots/2-bonk-memo-low-risk.jpg) | ![Checks and receipts](docs/screenshots/4-checks-and-receipts.jpg) |
+Checks and receipts, each with its JSON pointer and response hash:
+
+![Checks and receipts](docs/screenshots/3-checks-and-receipts.jpg)
 
 ## Credits
 

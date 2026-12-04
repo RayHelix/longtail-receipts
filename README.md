@@ -8,6 +8,9 @@ Paste a Solana token mint address. The agent gathers evidence from the CoinGecko
 
 > Built for the **Long Tail** hackathon (CoinGecko API × Superteam), AI Agents track. All code was written from 4 Dec 2026 onwards.
 
+**Live demo:** https://longtail-receipts.vercel.app. Try BONK, JUP or USDC, then "Try to fool the gate".
+The hosted demo shares outbound IPs with other apps. Without an API key, CoinGecko's public onchain endpoint can rate-limit it. In that case the report says **Partial evidence**, the risk level reads **INCOMPLETE** (never "LOW"), and a reload a minute later usually completes. Running locally, or with a CoinGecko key, avoids this.
+
 ![USDC: high-risk memo with receipts](docs/screenshots/1-usdc-memo-high-risk.jpg)
 
 ## Why
@@ -73,7 +76,8 @@ Edit any raw response, receipt value or memo line in the bundle, and `verify` fa
 
 - All sources are fetched in parallel. The optional `getTokenLargestAccounts` call, which public RPCs usually rate-limit, fails fast instead of retrying. A report takes about 2–3 s on public endpoints.
 - The same token's raw evidence is reused for 90 s (`RECEIPTS_CACHE_TTL`, 0 turns it off). Repeat clicks then stay consistent and within public rate limits, and the original fetch time is kept.
-- If a required source fails (for example a rate-limited pools call), the report shows a **Partial evidence** badge, and Notes lists what is missing. What *is* shown is still fully gated.
+- If a required source fails (for example a rate-limited pools call), the report shows a **Partial evidence** badge, and Notes lists what is missing. What *is* shown is still fully gated, and the risk level becomes **INCOMPLETE** unless a high-severity flag was found anyway. Missing evidence is never reported as low risk.
+- Rate-limited calls back off exponentially (1.5 s, 3 s, 6 s, …, honouring a longer `Retry-After`), and never retry instantly.
 
 ### Optional: Claude-written memos
 
@@ -147,7 +151,7 @@ mint ─▶ collect.py ─ parallel fetch ─▶ raw responses (SHA-256) ─▶ 
 ## Tests
 
 ```bash
-python -m pytest -q        # 26 tests, offline (recorded fixtures), about 1 s
+python -m pytest -q        # 30 tests, offline (recorded fixtures), about 1 s
 ```
 
 CI runs the suite on Python 3.10–3.13 on every push, and checks that the app starts and serves `/healthz`. The tests cover:

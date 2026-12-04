@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from . import grounding
 from .checks import risk_level, run_checks
-from .collect import collect
+from .collect import collect, missing_required
 from .config import Settings, load_settings
 from .memo import claude_memo, deterministic_memo
 from .sources import CoinGecko, SolanaRPC
@@ -62,7 +62,7 @@ def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None
         "symbol": ev.val("symbol"),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "coingecko_mode": ev.coingecko_mode,
-        "risk_level": risk_level(findings),
+        "risk_level": risk_level(findings, missing_required(ev.errors)),
         "findings": [f.to_dict() for f in findings],
         "memo_writer": writer,
         "memo_raw": memo_raw,
@@ -70,9 +70,7 @@ def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None
         "receipts": ev.ledger.to_list(),
         "metrics": {k: ev.val(k) for k in ("price", "liquidity", "fdv", "top10_cg", "holders")},
         "errors": ev.errors,
-        # Required sources that failed (optional calls and "not listed" 404s don't count).
-        "partial_evidence": [e.split(":")[0] for e in ev.errors
-                             if "(optional)" not in e and " 404 " not in f" {e} "],
+        "partial_evidence": missing_required(ev.errors),
         "notes": notes,
         "raw_sha256": {k: v["sha256"] for k, v in ev.raw.items()},
     }

@@ -37,6 +37,11 @@ class Evidence:
         return None if rec is None else rec.value
 
 
+def missing_required(errors: list[str]) -> list[str]:
+    """Required sources that failed (optional calls and 'not listed' 404s don't count)."""
+    return [e.split(":")[0] for e in errors if "(optional)" not in e and " 404 " not in f" {e} "]
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

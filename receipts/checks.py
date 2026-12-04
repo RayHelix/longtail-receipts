@@ -133,10 +133,13 @@ def run_checks(ev: Evidence, t: Thresholds) -> list[Finding]:
     return f
 
 
-def risk_level(findings: list[Finding]) -> str:
+def risk_level(findings: list[Finding], missing: list[str] | None = None) -> str:
+    """HIGH wins regardless; otherwise missing required evidence means we can't call it low."""
     sev = [x.severity for x in findings]
     if "high" in sev:
         return "HIGH"
+    if missing:
+        return "INCOMPLETE"
     if sev.count("medium") >= 2:
         return "ELEVATED"
     if "medium" in sev:

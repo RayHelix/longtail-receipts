@@ -57,6 +57,7 @@ button{padding:10px 16px;border:0;border-radius:8px;background:var(--ink);color:
 .badges span{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;margin:0 6px 6px 0;border:1px solid var(--line)}
 .risk-HIGH{background:#fdecea;color:var(--bad)}.risk-ELEVATED{background:#fff4e5;color:var(--warn)}
 .risk-MODERATE{background:#fff8e1;color:var(--warn)}.risk-LOW{background:#e8f5ee;color:var(--ok)}
+.risk-INCOMPLETE{background:#eef0f3;color:var(--muted)}
 .memo p{margin:0 0 8px}.chip{font:12px ui-monospace,Consolas,monospace;padding:1px 5px;border-radius:5px;background:#eef1fb;color:var(--acc);text-decoration:none}
 .blocked{border-left:3px solid var(--bad);padding:6px 10px;margin:6px 0;background:#fff7f6;font-size:14px}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}

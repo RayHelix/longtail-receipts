@@ -159,6 +159,9 @@ def test_missing_required_source_is_flagged_partial(settings):
     rep = agent.run_report(BONK, settings, cg, rpc, writer="deterministic")
     assert rep["partial_evidence"] == ["CoinGecko onchain pools"]
     assert rep["grounding"]["blocked"] == []          # what is shown is still fully grounded
+    # missing evidence must never read as "LOW" risk
+    assert rep["risk_level"] == "INCOMPLETE"
+    assert "not evidence of low risk" in rep["grounding"]["published"]
     from receipts.app import render_report
     assert "Partial evidence" in render_report(rep)
 

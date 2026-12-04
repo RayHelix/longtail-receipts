@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 
 from .checks import Finding, risk_level
-from .collect import Evidence
+from .collect import Evidence, missing_required
 from .ledger import Receipt
 
 
@@ -120,10 +120,14 @@ def deterministic_memo(ev: Evidence, findings: list[Finding]) -> str:
                      f"were excluded as anomalous, including \"{ev.val('anomalous_pool_name')}\""
                      f"{cite(r['anomalous_pools'], r.get('anomalous_pool_name'))}.")
 
-    level = risk_level(findings)
+    missing = missing_required(ev.errors)
+    level = risk_level(findings, missing)
     flagged = [x for x in findings if x.severity in {"high", "medium"}]
     if flagged:
         lines.append(f"Risk level: {level}. Flags: " + "; ".join(x.title for x in flagged) + ".")
+    elif missing:
+        lines.append(f"Risk level: {level}. Some data sources were unavailable ("
+                     + "; ".join(missing) + "), so the absence of flags is not evidence of low risk.")
     else:
         lines.append(f"Risk level: {level}. No high or medium flags from the checks run.")
     lines.append("Facts only, from the receipts below. Not financial advice.")
@@ -148,7 +152,10 @@ def ledger_prompt(ev: Evidence, findings: list[Finding]) -> str:
     flags = "\n".join(f"- [{x.severity}] {x.title} (receipts: {', '.join(x.receipts) or 'none'})"
                       for x in findings)
     return (f"Token mint: {ev.mint}\n\nEVIDENCE LEDGER\n" + "\n".join(rows) +
-            f"\n\nDETERMINISTIC CHECK RESULTS (risk level {risk_level(findings)})\n{flags}\n\n"
+            f"\n\nDETERMINISTIC CHECK RESULTS (risk level "
+            f"{risk_level(findings, missing_required(ev.errors))})\n{flags}\n"
+            + (f"UNAVAILABLE SOURCES: {'; '.join(missing_required(ev.errors))}. Say so; do not imply low risk.\n"
+               if missing_required(ev.errors) else "") + "\n"
             "Write the memo now. Lead with what a cautious reader most needs to know.")
 
 

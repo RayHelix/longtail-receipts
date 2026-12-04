@@ -31,17 +31,25 @@ def post_json(url: str, payload: dict, headers: dict | None = None, timeout: flo
     return _request("POST", url, headers=headers, json=payload, timeout=timeout, retries=retries)
 
 
+def _backoff(retry_after: str | None, delay: float, cap: float = 20.0) -> float:
+    """Wait at least our own exponential delay; honour a larger Retry-After (seconds), capped."""
+    try:
+        server = float(retry_after) if retry_after is not None else 0.0
+    except ValueError:          # HTTP-date form: fall back to our delay
+        server = 0.0
+    return min(max(delay, server), cap)
+
+
 def _request(method: str, url: str, retries: int, **kw) -> Any:
-    delay = 2.0
+    delay = 1.5
     last: Exception | None = None
     for attempt in range(retries + 1):
         try:
             resp = _SESSION.request(method, url, **kw)
             if resp.status_code == 429 or resp.status_code >= 500:
-                wait = float(resp.headers.get("Retry-After", delay))
                 last = FetchError(f"{resp.status_code} from {url.split('?')[0]}")
                 if attempt < retries:
-                    time.sleep(min(wait, 30.0))
+                    time.sleep(_backoff(resp.headers.get("Retry-After"), delay))
                     delay *= 2
                     continue
                 raise last

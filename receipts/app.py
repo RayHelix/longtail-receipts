@@ -146,7 +146,7 @@ def render_report(rep: dict) -> str:
         + (f"<h2>Notes</h2><div class=card><ul class=muted>{errs}</ul></div>" if errs else "")
         + f"<p class=muted>Mint <code>{html.escape(rep['mint'])}</code> · generated {html.escape(rep['generated_at'])}"
           f" · <a href='/api/report/{html.escape(rep['mint'])}'>JSON</a>"
-          f" · <a href='/api/evidence/{rep['report_id']}'>Evidence bundle</a>"
+          f" · <a href='/api/evidence/{rep['report_id']}?mint={html.escape(rep['mint'])}'>Evidence bundle</a>"
           f" (verify offline: <code>python -m receipts verify bundle.json</code>)"
           f" · <a href='/report?mint={html.escape(rep['mint'])}&gate_test=true'>Run gate test</a></p>")
     return _page(body, f"Receipts: {rep.get('symbol') or rep['mint'][:6]}")
@@ -155,7 +155,11 @@ def render_report(rep: dict) -> str:
 def _playground(rep: dict) -> str:
     rid = rep["report_id"]
     text = html.escape(rep["grounding"]["published"])
+    # The page carries its own receipts, so the check works even on stateless/serverless
+    # hosting where the follow-up request may reach an instance without this report cached.
+    receipts_json = json.dumps(rep["receipts"], default=str).replace("</", "<\\/")
     return (
+        f"<script type='application/json' id=rcpts>{receipts_json}</script>"
         "<h2>Try to fool the gate</h2><div class=card><p class=muted style='margin-top:0'>"
         "Edit the memo: change a number, delete a citation, or add a claim. The gate re-checks it "
         "against this report's receipts.</p>"
@@ -166,7 +170,8 @@ def _playground(rep: dict) -> str:
         "o=document.getElementById('go'),s=document.getElementById('gs');"
         "b.onclick=function(){s.textContent='Checking…';"
         f"fetch('/api/gate/{rid}',{{method:'POST',headers:{{'Content-Type':'application/json'}},"
-        "body:JSON.stringify({text:t.value})}).then(function(r){return r.json().then(function(d){"
+        "body:JSON.stringify({text:t.value,receipts:JSON.parse(document.getElementById('rcpts').textContent)})})"
+        ".then(function(r){return r.json().then(function(d){"
         "if(!r.ok){s.textContent=d.detail||'error';return;}"
         "s.textContent=d.numbers_verified+'/'+d.numbers_total+' numbers verified, '+d.blocked+' sentence(s) blocked';"
         "o.innerHTML='';d.sentences.forEach(function(x){var e=document.createElement('div');"
@@ -203,12 +208,25 @@ def report_json(mint: str) -> dict:
 
 class GateRequest(BaseModel):
     text: str = Field(..., max_length=20_000)
+    # Optional: the report's receipts as embedded in the page (stateless hosting fallback).
+    receipts: list[dict] | None = Field(default=None, max_length=500)
 
 
 @app.post("/api/gate/{report_id}")
 def gate_check(report_id: str, req: GateRequest) -> dict:
-    rep = _recall(report_id)
-    res = grounding.check(req.text, Ledger.from_list(rep["receipts"]))
+    with _LOCK:
+        rep = _CACHE.get(report_id)
+    if rep is not None:
+        receipts = rep["receipts"]
+    elif req.receipts:
+        receipts = req.receipts
+    else:
+        raise HTTPException(status_code=404, detail="report expired; run the token again")
+    try:
+        ledger = Ledger.from_list(receipts)
+    except TypeError as e:
+        raise HTTPException(status_code=422, detail=f"invalid receipts: {e}") from e
+    res = grounding.check(req.text, ledger)
     return {
         "numbers_total": res.numbers_total,
         "numbers_verified": res.numbers_verified,
@@ -220,8 +238,15 @@ def gate_check(report_id: str, req: GateRequest) -> dict:
 
 
 @app.get("/api/evidence/{report_id}")
-def evidence(report_id: str) -> JSONResponse:
-    rep = _recall(report_id)
+def evidence(report_id: str, mint: str | None = None) -> JSONResponse:
+    with _LOCK:
+        rep = _CACHE.get(report_id)
+    if rep is None:
+        if not mint or not valid_mint(mint):
+            raise HTTPException(status_code=404, detail="report expired; run the token again")
+        # Stateless hosting: regenerate a fresh, self-consistent bundle for this mint.
+        rep = run_report(mint, load_settings(), include_raw=True)
+        _remember(rep)
     name = f"receipts-{(rep.get('symbol') or rep['mint'][:6]).lower()}-{report_id}.json"
     return JSONResponse(json.loads(json.dumps(rep, default=str)),
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})

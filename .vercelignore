@@ -1,0 +1,12 @@
+_private/
+.env
+.env.*
+!.env.example
+.receipts_state/
+.pytest_cache/
+__pycache__/
+*.pyc
+.venv/
+tests/
+docs/
+.github/

@@ -56,6 +56,43 @@ def test_html_render_has_receipt_anchors_and_attribution(settings, fake):
     assert "Try to fool the gate" in page and "/api/evidence/" in page
 
 
+def test_stateless_fallbacks_for_serverless_hosting(settings, fake, monkeypatch):
+    """A follow-up request may reach an instance that never saw the report."""
+    import json as _json
+
+    import pytest
+    from fastapi import HTTPException
+
+    from receipts import app as webapp
+
+    cg, rpc = clients(settings, fake)
+    rep = agent.run_report(BONK, settings, cg, rpc, writer="deterministic", include_raw=True)
+    page = render_report(rep)
+    embedded = _json.loads(page.split("id=rcpts>")[1].split("</script>")[0].replace("<\\/", "</"))
+    assert embedded == _json.loads(_json.dumps(rep["receipts"], default=str))
+
+    # not cached + receipts supplied by the page -> works
+    res = webapp.gate_check("unknown-id", webapp.GateRequest(text="FDV is $1B [R4].", receipts=embedded))
+    assert res["blocked"] == 1
+    # not cached + nothing supplied -> clear 404
+    with pytest.raises(HTTPException):
+        webapp.gate_check("unknown-id", webapp.GateRequest(text="x"))
+
+    # evidence download regenerates for the mint when the report isn't cached
+    monkeypatch.setattr(webapp, "run_report",
+                        lambda mint, s, include_raw=False: agent.run_report(mint, settings, cg, rpc,
+                                                                            writer="deterministic",
+                                                                            include_raw=include_raw))
+    resp = webapp.evidence("unknown-id", mint=BONK)
+    from receipts.verify import verify_bundle
+    assert verify_bundle(_json.loads(resp.body)).ok
+
+
+def test_index_entrypoint_exposes_app():
+    import index
+    assert index.app.title == "Receipts"
+
+
 def test_playground_endpoint_blocks_edits_and_evidence_downloads(settings, fake):
     import json as _json
 

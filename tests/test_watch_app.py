@@ -32,6 +32,27 @@ def test_watch_baseline_then_changes(settings, fake):
     assert any(a.receipts == ["R6"] for a in second if a.kind == "NEW_FLAG")
 
 
+def test_partial_evidence_never_clears_flags_or_overwrites_baseline(settings, fake):
+    base = _report(settings, fake)
+    base = dict(base, findings=base["findings"] + [
+        {"code": "HOLDERS_CONCENTRATED", "severity": "medium", "title": "t", "receipts": ["R11"]}])
+    partial = dict(base, symbol=None, findings=[f for f in base["findings"] if f["code"] != "HOLDERS_CONCENTRATED"],
+                   partial_evidence=["CoinGecko onchain token info"])
+    seq = iter([base, partial, base])
+    first = watch.watch_once([BONK], settings, lambda m, s: next(seq))
+    assert [a.kind for a in first] == ["FIRST_RUN"]
+    second = watch.watch_once([BONK], settings, lambda m, s: next(seq))
+    assert [a.kind for a in second] == ["PARTIAL_EVIDENCE"]          # no false CLEARED_FLAG
+    assert second[0].symbol == "Bonk"                               # symbol falls back to the baseline
+    third = watch.watch_once([BONK], settings, lambda m, s: next(seq))
+    assert third == []                                              # baseline was kept, nothing changed
+
+
+def test_quiet_cycle_says_so(settings, capsys):
+    watch.deliver([], settings, [BONK])
+    assert "no changes since the last run" in capsys.readouterr().out
+
+
 def test_watch_survives_a_failing_mint(settings):
     def bad(mint, s):
         raise RuntimeError("upstream down")

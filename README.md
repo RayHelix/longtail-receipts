@@ -155,7 +155,7 @@ mint ─▶ collect.py ─ parallel fetch ─▶ raw responses (SHA-256) ─▶ 
 ## Tests
 
 ```bash
-python -m pytest -q        # 33 tests, offline (recorded fixtures), about 2 s
+python -m pytest -q        # 35 tests, offline (recorded fixtures), about 2 s
 ```
 
 CI runs the suite on Python 3.10–3.13 on every push, and checks that the app starts and serves `/healthz`. The tests cover:

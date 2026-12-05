@@ -23,6 +23,7 @@ class Alert:
     mint: str
     symbol: str
     kind: str        # NEW_FLAG | CLEARED_FLAG | SEVERITY_CHANGE | PRICE_MOVE | LIQUIDITY_DROP | FIRST_RUN
+                     # | PARTIAL_EVIDENCE | ERROR
     message: str
     receipts: list[str]
 
@@ -40,6 +41,7 @@ def _state_path(s: Settings, mint: str) -> Path:
 def _snapshot(report: dict) -> dict:
     return {
         "generated_at": report["generated_at"],
+        "symbol": report.get("symbol") or "",
         "risk_level": report["risk_level"],
         "flags": {f["code"]: f["severity"] for f in report["findings"] if f["severity"] != "ok"},
         "metrics": report["metrics"],
@@ -47,9 +49,20 @@ def _snapshot(report: dict) -> dict:
 
 
 def diff(prev: dict | None, report: dict, s: Settings) -> list[Alert]:
-    mint, sym = report["mint"], report.get("symbol") or ""
+    mint = report["mint"]
+    sym = report.get("symbol") or (prev or {}).get("symbol") or ""
     rid = {f["code"]: f["receipts"] for f in report["findings"]}
     cur = _snapshot(report)
+    missing = report.get("partial_evidence") or []
+    if missing:
+        # Missing data must never read as "risk cleared": no flag/metric diff on partial evidence.
+        msg = "some sources unavailable (" + "; ".join(missing) + "); flags not compared this cycle"
+        out = [Alert(mint, sym, "PARTIAL_EVIDENCE", msg, [])]
+        if prev is not None:
+            for code, sev in cur["flags"].items():     # genuinely new risks are still worth raising
+                if code not in prev["flags"] and sev == "high":
+                    out.append(Alert(mint, sym, "NEW_FLAG", f"{code} ({sev})", rid.get(code, [])))
+        return out
     if prev is None:
         return [Alert(mint, sym, "FIRST_RUN",
                       f"baseline recorded; risk level {cur['risk_level']}, {len(cur['flags'])} flag(s)", [])]
@@ -91,13 +104,17 @@ def watch_once(mints: list[str], s: Settings | None = None, report_fn=run_report
         path = _state_path(s, mint)
         prev = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         alerts += diff(prev, report, s)
-        path.write_text(json.dumps(_snapshot(report), indent=2), encoding="utf-8")
+        if not report.get("partial_evidence"):      # keep the last complete baseline
+            path.write_text(json.dumps(_snapshot(report), indent=2), encoding="utf-8")
     return alerts
 
 
-def deliver(alerts: list[Alert], s: Settings) -> None:
+def deliver(alerts: list[Alert], s: Settings, mints: list[str] | None = None) -> None:
     for a in alerts:
         print(a.text(), flush=True)
+    if not alerts:
+        n = len(mints) if mints is not None else 0
+        print(f"(watch) {n} token(s) checked: no changes since the last run, no alerts", flush=True)
     if s.alert_webhook_url and alerts:
         body = "\n".join(a.text() for a in alerts)[:1900]
         try:  # Discord/Slack-style incoming webhooks accept {"content"} / {"text"}
@@ -109,7 +126,7 @@ def deliver(alerts: list[Alert], s: Settings) -> None:
 def watch_loop(mints: list[str], interval: int, s: Settings | None = None, once: bool = False) -> None:
     s = s or load_settings()
     while True:
-        deliver(watch_once(mints, s), s)
+        deliver(watch_once(mints, s), s, mints)
         if once:
             return
         time.sleep(max(60, interval))

@@ -96,6 +96,12 @@ python -m pip install -r requirements-llm.txt
 
 The Claude writer (`claude-opus-5-5`, via the official `anthropic` SDK) receives the ledger with pre-formatted display values and is told to cite every number. Its output still goes through the same gate, so a hallucinated figure is blocked exactly as in the gate test. If the call fails, the report falls back to the deterministic writer and says so.
 
+**What has been tested:**
+- The Claude path is covered by unit tests with a simulated model response, including hallucinated numbers that the gate blocks.
+- The request shape was checked against the official SDK.
+- A live Claude-written memo has **not** been verified for this submission.
+- The hosted demo and the demo video use the **deterministic writer** only.
+
 ## How the CoinGecko API is used
 
 CoinGecko data is the core of every report. All of these appear as receipts:
@@ -179,13 +185,36 @@ CI runs the suite on Python 3.10–3.13 on every push, and checks that the app s
 - watch-mode alerts and failure isolation;
 - HTML anchors and attribution.
 
+## Hackathon timeline (all work built during the hackathon)
+
+Receipts was started from scratch during the Long Tail build window (1–15 Dec 2026). No code existed before 1 Dec, and it isn't a fork, template or Builder Kit recipe. Every commit:
+
+| Commit | Date (UTC) | What it added |
+|---|---|---|
+| `40ed62d` | 4 Dec 16:39 | First version: evidence ledger, CoinGecko + Solana collection, deterministic checks, grounding gate, memo writers, FastAPI app, CLI, watch mode, tests |
+| `fd99742` | 4 Dec 16:59 | SHA-256 provenance + JSON pointers, offline `verify`, "Try to fool the gate" playground, parallel fetch, CI |
+| `8648c72` | 4 Dec 17:01 | README screenshots (2–4, per the listing) |
+| `391efff` | 4 Dec 17:05 | Stateless hosting support (Vercel) |
+| `2b2b8cc` | 4 Dec 17:07 | Retry back-off fix (`Retry-After: 0`) |
+| `11aa243` | 4 Dec 17:09 | Missing evidence never reported as LOW risk |
+| `ebe6d9f` | 5 Dec 14:07 | `verify` re-computes derived receipts; HMAC-authenticated playground receipts |
+| `5da26f8` | 5 Dec 14:27 | Watch mode: partial evidence never clears flags |
+| `edcd6d4` | 5 Dec 15:06 | Permission-based risk wording, scope labels, `verify` re-computes findings and risk level |
+| `eee5d7f` | 5 Dec 15:14 | Screenshots retaken from the live app |
+
 ## Limitations (honest)
 
-- Without a key, public CoinGecko and RPC endpoints are rate-limited. A report makes about 4 CoinGecko calls and 2 RPC calls.
-- `getTokenLargestAccounts` counts token *accounts*, which can include pool and exchange vaults. The primary concentration figure comes from CoinGecko's holder distribution.
-- The gate verifies numbers, not every word. Qualitative claims come only from deterministic findings or are constrained by the prompt.
-- Pool data is page 1 (up to 20 pools) of CoinGecko's pool list.
-- Not financial advice. Receipts reports facts and flags; it never recommends trades.
+- **Source authenticity.** `verify` proves a bundle is internally consistent. It **cannot prove the raw responses came from CoinGecko or Solana**, because those APIs don't sign responses. Re-fetch the recorded URLs to compare.
+- **What the HMAC does and doesn't establish.** The playground signature shows that the receipts embedded in a page were produced by this server and weren't edited in the browser. It does **not** make the underlying data true, and it doesn't prove the data came from CoinGecko. It also doesn't stop someone who controls the server.
+- **Public API rate limits.** Without a key, CoinGecko's public onchain API (and the public Solana RPC) are rate-limited, especially from shared hosting IPs. A report makes about 4 CoinGecko calls and 2 RPC calls. When a required call fails, the report says **Partial evidence** and the risk level is **INCOMPLETE**.
+- **Optional RPC failures.** `getTokenLargestAccounts` is usually rate-limited on the public RPC. It is optional, fails fast and is listed in Notes. It also counts token *accounts*, which can include pool and exchange vaults, so the primary concentration figure comes from CoinGecko's holder distribution.
+- **Deterministic vs Claude memos.** The live demo uses the deterministic writer. The optional Claude writer is gated the same way but hasn't been verified live (see above).
+- **Watch-mode persistence.** Watch state (the last complete baseline per token) is a JSON file in a local directory (`RECEIPTS_STATE_DIR`):
+  - There's no database or locking, and it isn't shared between machines.
+  - It doesn't run on the serverless deployment; run it on a machine or as a cron job.
+  - Webhook delivery is best effort.
+- **Scope.** The gate verifies numbers, not every word; qualitative statements come from deterministic findings or fixed text. Pool data is page 1 (up to 20 pools) of CoinGecko's pool list.
+- **Not financial advice.** Receipts reports facts and flags. It never recommends, trades, signs or moves funds.
 
 ## Screenshots
 

@@ -63,24 +63,32 @@ def deterministic_memo(ev: Evidence, findings: list[Finding]) -> str:
     head = f"{name} ({sym})" if sym else str(name)
 
     if r.get("price"):
-        s = f"{head} trades at {fmt_value(r['price'])}{cite(r['price'])}"
-        if r.get("fdv"):
-            s += f" with a fully diluted valuation of {fmt_value(r['fdv'])}{cite(r['fdv'])}"
-        lines.append(s + ".")
+        lines.append(f"{head} trades at {fmt_value(r['price'])}{cite(r['price'])}.")
+    if r.get("fdv"):
+        lines.append(f"Its Solana fully diluted valuation (price times the supply minted on Solana) is "
+                     f"{fmt_value(r['fdv'])}{cite(r['fdv'])}.")
+    mcap, fdv = r.get("mcap"), r.get("fdv")
+    if mcap and fdv and mcap.numeric and fdv.numeric and mcap.numeric > 1.5 * fdv.numeric:
+        chains = r.get("chain_count")
+        lead = (f"CoinGecko lists the asset on {fmt_value(chains)} chains{cite(chains)} and"
+                if chains and chains.numeric and chains.numeric > 1 else "CoinGecko")
+        lines.append(f"{lead} reports a market cap of {fmt_value(mcap)}{cite(mcap)}, which covers more than "
+                     f"Solana, so it is larger than the Solana-only figure above.")
     if r.get("liquidity"):
-        s = f"CoinGecko tracks {fmt_value(r['liquidity'])} of DEX liquidity for it{cite(r['liquidity'])}"
+        s = (f"CoinGecko tracks {fmt_value(r['liquidity'])} of liquidity in Solana DEX pools"
+             f"{cite(r['liquidity'])}")
         if r.get("liq_to_fdv"):
-            s += f", which is {fmt_value(r['liq_to_fdv'])} of FDV{cite(r['liq_to_fdv'])}"
+            s += f", which is {fmt_value(r['liq_to_fdv'])} of the Solana FDV{cite(r['liq_to_fdv'])}"
         lines.append(s + ".")
     if r.get("volume24"):
-        s = f"DEX volume over 24h was {fmt_value(r['volume24'])}{cite(r['volume24'])}"
+        s = f"Solana DEX volume over 24h was {fmt_value(r['volume24'])}{cite(r['volume24'])}"
         if r.get("vol_to_liq"):
-            s += f", or {fmt_value(r['vol_to_liq'])} its liquidity{cite(r['vol_to_liq'])}"
+            s += f", or {fmt_value(r['vol_to_liq'])} that liquidity{cite(r['vol_to_liq'])}"
         lines.append(s + ".")
     moves = [(k, lbl) for k, lbl in (("chg24", "24h"), ("chg7d", "7d"), ("chg30d", "30d")) if r.get(k)]
     if moves:
         parts = [f"{fmt_value(r[k])} over {lbl}{cite(r[k])}" for k, lbl in moves]
-        lines.append("CoinGecko's aggregated price change is " + ", ".join(parts) + ".")
+        lines.append("CoinGecko's aggregated price change across all markets is " + ", ".join(parts) + ".")
     if r.get("holders") or r.get("top10_cg"):
         parts = []
         if r.get("holders"):
@@ -95,6 +103,12 @@ def deterministic_memo(ev: Evidence, findings: list[Finding]) -> str:
         lines.append(
             f"On the Solana chain, mint authority is {state('chain_mint_auth')} and freeze authority is "
             f"{state('chain_freeze_auth')}{cite(r.get('chain_mint_auth'), r.get('chain_freeze_auth'))}.")
+        if "ACTIVE" in (state("chain_mint_auth"), state("chain_freeze_auth")):
+            lines.append("Active authorities are administrative permissions: whoever controls them can create new "
+                         "tokens or freeze accounts. That is normal for issuer-managed assets such as stablecoins "
+                         "and a trust assumption for any other token; it is not by itself evidence of wrongdoing.")
+            if r.get("categories"):
+                lines.append(f"CoinGecko categories: \"{ev.val('categories')}\"{cite(r['categories'])}.")
     if r.get("cg_mint_auth") and r.get("chain_mint_auth"):
         agree = not any(x.code.endswith("SOURCE_MISMATCH") for x in findings)
         lines.append(("CoinGecko's authority flags agree with the chain"
@@ -125,6 +139,10 @@ def deterministic_memo(ev: Evidence, findings: list[Finding]) -> str:
     flagged = [x for x in findings if x.severity in {"high", "medium"}]
     if flagged:
         lines.append(f"Risk level: {level}. Flags: " + "; ".join(x.title for x in flagged) + ".")
+        highs = {x.code for x in findings if x.severity == "high"}
+        if level == "HIGH" and highs and highs <= {"MINT_AUTHORITY_ACTIVE", "FREEZE_AUTHORITY_ACTIVE"}:
+            lines.append("Here HIGH reflects administrative control over the token (who can mint or freeze), "
+                         "not a finding that the token is fraudulent.")
     elif missing:
         lines.append(f"Risk level: {level}. Some data sources were unavailable ("
                      + "; ".join(missing) + "), so the absence of flags is not evidence of low risk.")

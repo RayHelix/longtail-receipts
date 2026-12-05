@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from . import grounding
 from .agent import run_report, valid_mint
-from .config import load_settings
+from .config import load_dotenv, load_settings
 from .ledger import Ledger, Receipt
 from .memo import fmt_value
 
@@ -48,7 +48,10 @@ def _recall(report_id: str) -> dict:
 # the HMAC verifies with this server's key. Set RECEIPTS_SIGNING_KEY so every
 # instance shares the key; otherwise each process uses its own random key, and
 # a request can only be verified by the process that rendered the page.
-_SIGNING_KEY = (os.getenv("RECEIPTS_SIGNING_KEY") or "").encode() or secrets.token_bytes(32)
+load_dotenv()  # .env must be loaded before the key is read
+_ENV_KEY = (os.getenv("RECEIPTS_SIGNING_KEY") or "").strip()
+_SIGNING_KEY = _ENV_KEY.encode() if _ENV_KEY else secrets.token_bytes(32)
+SIGNING_KEY_SOURCE = "configured" if _ENV_KEY else "per-process"   # never expose the key itself
 
 
 def receipts_text(receipts: list[dict]) -> str:
@@ -298,4 +301,5 @@ def evidence(report_id: str, mint: str | None = None) -> JSONResponse:
 
 @app.get("/healthz")
 def healthz() -> dict:
-    return {"ok": True}
+    # signing_key tells operators whether instances share a key; the key itself is never exposed
+    return {"ok": True, "signing_key": SIGNING_KEY_SOURCE}

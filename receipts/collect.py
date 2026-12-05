@@ -29,6 +29,7 @@ class Evidence:
 
     def put(self, key: str, receipt: Receipt | None) -> Receipt | None:
         if receipt is not None:
+            receipt.key = key
             self.r[key] = receipt
         return receipt
 
@@ -199,6 +200,8 @@ def collect(mint: str, cg: CoinGecko, rpc: SolanaRPC) -> Evidence:
     take("chg7d", "cg_coin", src_c, ep_c, m + "price_change_percentage_7d", "pct")
     take("chg30d", "cg_coin", src_c, ep_c, m + "price_change_percentage_30d", "pct")
     take("categories", "cg_coin", src_c, ep_c, "/categories", "text", "categories")
+    take("chain_count", "cg_coin", src_c, ep_c, "/platforms", "count", "count_keys",
+         "number of chains CoinGecko lists for the asset")
 
     # --- Solana RPC: the mint account ----------------------------------------
     src_s, ep_s, info = "Solana RPC", "getAccountInfo (jsonParsed)", "/result/value/data/parsed/info/"

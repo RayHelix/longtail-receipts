@@ -5,6 +5,11 @@ import os
 from dataclasses import dataclass, field
 
 
+def load_dotenv(path: str = ".env") -> None:
+    """Public alias: load .env before reading any setting (including the signing key)."""
+    _load_dotenv(path)
+
+
 def _load_dotenv(path: str = ".env") -> None:
     """Minimal .env loader (no dependency). Existing env vars win."""
     if not os.path.exists(path):

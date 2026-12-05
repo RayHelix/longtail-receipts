@@ -46,11 +46,26 @@ def test_sign_matters():
     assert rep.blocked, "a positive number must not verify against a negative receipt"
 
 
-def test_windows_ranks_dates_and_names_are_not_claims():
+def test_windows_ranks_dates_and_receipted_names_are_not_claims():
+    L = ledger()
+    L.add("CoinGecko", "/pools", "top_pool.name", "Bonk / SOL 0.25%", "text")   # a real, receipted name
     memo = ('Over 24h and 7d, the top 10 holders and the "Bonk / SOL 0.25%" pool on Token-2022 '
             'since 2026-05-01 are unchanged.')
-    rep = grounding.check(memo, ledger())
+    rep = grounding.check(memo, L)
     assert rep.numbers_total == 0 and rep.blocked == []
+
+
+def test_numbers_inside_double_quotes_are_still_claims():
+    # quoting must not be a way to smuggle an unsupported number past the gate
+    rep = grounding.check('An insider said "liquidity is $50M and rising".', ledger())
+    assert rep.numbers_total == 1 and rep.blocked
+    assert rep.blocked[0].numbers[0].status == "uncited"
+    # a quoted name that is NOT a receipt value is treated the same way
+    rep2 = grounding.check('The "Bonk / SOL 0.25%" pool is deep.', ledger())
+    assert rep2.blocked and rep2.blocked[0].numbers[0].text == "0.25%"
+    # and a quoted number with a matching citation still verifies
+    rep3 = grounding.check('The memo says "FDV $174M" [R2].', ledger())
+    assert rep3.numbers_verified == 1 and not rep3.blocked
 
 
 def test_multi_citation_and_decimal_sentences():

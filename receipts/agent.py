@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 
 from . import grounding
@@ -73,6 +74,7 @@ def run_report(mint: str, settings: Settings | None = None, cg: CoinGecko | None
         "partial_evidence": missing_required(ev.errors),
         "notes": notes,
         "raw_sha256": {k: v["sha256"] for k, v in ev.raw.items()},
+        "thresholds": asdict(s.thresholds),
     }
     if include_raw:
         out["raw"] = ev.raw

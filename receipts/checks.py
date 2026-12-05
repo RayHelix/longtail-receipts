@@ -43,7 +43,8 @@ def run_checks(ev: Evidence, t: Thresholds) -> list[Finding]:
     chain_mint = _is_active(ev.val("chain_mint_auth"))
     if chain_mint is True:
         f.append(Finding("MINT_AUTHORITY_ACTIVE", "high",
-                         "Mint authority is still active on-chain: new supply can be created",
+                         "Mint authority is active on-chain: an administrator can create new supply "
+                         "(an administrative permission, not by itself evidence of wrongdoing)",
                          _ids(ev, "chain_mint_auth")))
     elif chain_mint is False:
         f.append(Finding("MINT_AUTHORITY_REVOKED", "ok", "Mint authority is revoked on-chain",
@@ -52,7 +53,8 @@ def run_checks(ev: Evidence, t: Thresholds) -> list[Finding]:
     chain_freeze = _is_active(ev.val("chain_freeze_auth"))
     if chain_freeze is True:
         f.append(Finding("FREEZE_AUTHORITY_ACTIVE", "high",
-                         "Freeze authority is active on-chain: holder accounts can be frozen",
+                         "Freeze authority is active on-chain: an administrator can freeze holder accounts "
+                         "(an administrative permission, not by itself evidence of wrongdoing)",
                          _ids(ev, "chain_freeze_auth")))
     elif chain_freeze is False:
         f.append(Finding("FREEZE_AUTHORITY_REVOKED", "ok", "Freeze authority is revoked on-chain",

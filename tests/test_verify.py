@@ -49,6 +49,33 @@ def test_derived_without_calc_is_not_silently_accepted(settings, fake):
     assert not res.ok and any("names no calculation" in p for p in res.problems)
 
 
+def test_risk_findings_and_level_are_recomputed(settings, fake):
+    b = _bundle(settings, fake)
+    res = verify_bundle(b)
+    assert res.ok and res.findings_match, res.summary()
+    assert "internally consistent" in res.summary() and "cannot prove" in res.summary()
+    # hiding a finding, inventing one, or relabelling the risk level are all caught
+    hidden = copy.deepcopy(b)
+    hidden["findings"] = hidden["findings"][1:]
+    invented = copy.deepcopy(b)
+    invented["findings"].append({"code": "HONEYPOT_FLAG", "severity": "high", "title": "x", "receipts": []})
+    relabel = copy.deepcopy(b)
+    relabel["risk_level"] = "HIGH"
+    for bad in (hidden, invented, relabel):
+        r = verify_bundle(bad)
+        assert not r.ok and not r.findings_match
+
+
+def test_high_risk_bundle_recomputes_too(settings):
+    from test_agent import _risky
+    fake = _risky()
+    cg, rpc = clients(settings, fake)
+    b = json.loads(json.dumps(agent.run_report(BONK, settings, cg, rpc, writer="deterministic",
+                                               include_raw=True), default=str))
+    assert b["risk_level"] == "HIGH"
+    assert verify_bundle(b).ok
+
+
 def test_tampered_raw_response_is_detected(settings, fake):
     b = _bundle(settings, fake)
     b["raw"]["cg_token"]["body"]["data"]["attributes"]["price_usd"] = "1.0"

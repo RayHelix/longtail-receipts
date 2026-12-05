@@ -49,6 +49,7 @@ TRANSFORMS = {
     "authority": _authority,
     "program": lambda v: SPL_PROGRAMS.get(v, v),
     "categories": _categories,
+    "count_keys": lambda v: len([k for k, x in (v or {}).items() if k]) if isinstance(v, dict) else None,
 }
 
 
@@ -69,6 +70,7 @@ class Receipt:
     transform: str = ""    # TRANSFORMS key applied to the pointed value
     response_sha256: str = ""
     calc: str = ""         # derived receipts: name of the calculation verify.py re-runs
+    key: str = ""          # the agent's handle for this fact (used to re-run the risk checks)
 
     @property
     def numeric(self) -> float | None:

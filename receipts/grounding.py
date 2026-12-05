@@ -19,8 +19,8 @@ NUM_RE = re.compile(
 )
 SUFFIX = {"k": 1e3, "m": 1e6, "mn": 1e6, "b": 1e9, "bn": 1e9, "t": 1e12}
 # Not claims: ISO dates/times, time windows (24h, 7d, 30-day), list ranks (top 10, top-10)
+QUOTED_RE = re.compile(r'"([^"]*)"')
 IGNORE_RES = [
-    re.compile(r'"[^"]*"'),                                   # quoted names, e.g. pool names
     re.compile(r"\bToken-2022\b"),
     re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?"),
     re.compile(r"\b\d+(?:h|d)\b", re.I),                     # 24h, 7d, 30d windows
@@ -114,12 +114,16 @@ def _matches(v: float, target: float) -> bool:
 
 
 def check(memo: str, ledger: Ledger) -> GroundingReport:
+    # Quoted text is skipped only when it is exactly a text value we hold a receipt for
+    # (e.g. a pool name such as "SOL / USDC 0.25%"). Any other quoted number is a claim.
+    names = {str(r.value).strip() for r in ledger.receipts if r.unit == "text" and r.value is not None}
     sentences: list[SentenceCheck] = []
     for s in split_sentences(memo):
         cited = []
         for grp in CITE_RE.findall(s):
             cited += ["R" + c.strip().lstrip("Rr") for c in grp.split(",")]
         body = CITE_RE.sub(" ", s)
+        body = QUOTED_RE.sub(lambda m: " " if m.group(1).strip() in names else f" {m.group(1)} ", body)
         for rx in IGNORE_RES:
             body = rx.sub(" ", body)
         sc = SentenceCheck(sentence=s, cited=cited)

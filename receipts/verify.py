@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import grounding
+from .checks import risk_level, run_checks
+from .collect import Evidence, missing_required
+from .config import Thresholds
 from .ledger import TRANSFORMS, Ledger, canonical_sha256, resolve
+
+SCOPE_NOTE = ("Scope: this proves the bundle is internally consistent (hashes, values, calculations, findings "
+              "and memo all agree). It cannot prove the raw responses came from CoinGecko or Solana: re-fetch "
+              "the recorded URLs to compare against the live sources.")
 
 
 @dataclass
@@ -29,6 +36,7 @@ class VerifyResult:
     receipts_rederived: int = 0
     receipts_derived: int = 0
     derived_recomputed: int = 0
+    findings_match: bool = False
     problems: list[str] = field(default_factory=list)
     gate: dict = field(default_factory=dict)
 
@@ -37,9 +45,11 @@ class VerifyResult:
         lines = [f"{head}: {self.raw_checked} raw responses hash-checked, "
                  f"{self.receipts_rederived} receipts re-derived from raw data, "
                  f"{self.derived_recomputed}/{self.receipts_derived} derived receipts re-computed, "
+                 f"risk findings {'re-computed and match' if self.findings_match else 'DO NOT match'}, "
                  f"gate re-run {self.gate.get('numbers_verified')}/{self.gate.get('numbers_total')} "
                  f"({'matches' if self.gate.get('matches') else 'DIFFERS'})"]
         lines += [f"  - {p}" for p in self.problems]
+        lines.append(SCOPE_NOTE)
         return "\n".join(lines)
 
 
@@ -131,6 +141,24 @@ def verify_bundle(bundle: dict) -> VerifyResult:
             res.problems.append(f"{r.id} value {r.value!r} != re-derived {again!r}")
         else:
             res.receipts_rederived += 1
+
+    # Re-run the deterministic risk checks and the overall risk level from the verified receipts.
+    if any(r.key for r in ledger.receipts):
+        ev = Evidence(mint=bundle.get("mint", ""), ledger=ledger,
+                      r={r.key: r for r in ledger.receipts if r.key},
+                      errors=list(bundle.get("errors") or []))
+        th = Thresholds(**bundle["thresholds"]) if bundle.get("thresholds") else Thresholds()
+        findings = run_checks(ev, th)
+        again = sorted((f.code, f.severity) for f in findings)
+        stored = sorted((f["code"], f["severity"]) for f in bundle.get("findings") or [])
+        level = risk_level(findings, missing_required(ev.errors))
+        res.findings_match = again == stored and level == bundle.get("risk_level")
+        if again != stored:
+            res.problems.append(f"risk findings do not re-compute: stored {stored} vs re-computed {again}")
+        if level != bundle.get("risk_level"):
+            res.problems.append(f"risk level {bundle.get('risk_level')!r} re-computes to {level!r}")
+    else:
+        res.problems.append("receipts carry no handles, so risk findings cannot be re-computed (old bundle?)")
 
     gate = grounding.check(bundle["memo_raw"], ledger)
     stored = bundle["grounding"]

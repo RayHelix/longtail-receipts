@@ -57,7 +57,11 @@ def test_risky_token_flags_and_chain_beats_coingecko(settings):
     assert sev["HOLDERS_CONCENTRATED"] == "high"
     assert sev["LIQUIDITY_THIN"] == "high"
     assert rep["risk_level"] == "HIGH"
-    assert "ACTIVE" in rep["grounding"]["published"]
+    pub = rep["grounding"]["published"]
+    assert "ACTIVE" in pub
+    # active authorities are explained as permissions, never as fraud
+    assert "administrative permissions" in pub and "not by itself evidence of wrongdoing" in pub
+    assert "fraudulent" not in pub or "not a finding that the token is fraudulent" in pub
     assert rep["grounding"]["blocked"] == []
 
 

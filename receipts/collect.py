@@ -151,7 +151,7 @@ def collect(mint: str, cg: CoinGecko, rpc: SolanaRPC) -> Evidence:
     if pools_raw:
         pools = list(enumerate(pools_raw["body"].get("data") or []))
         ev.put("pool_count", L.derive("pools returned (page 1, max 20)", len(pools), "count", [],
-                                      "len(data)", raw_key="cg_pools"))
+                                      "len(data)", raw_key="cg_pools", calc="pool_count"))
 
         def reserve(p):
             try:
@@ -165,7 +165,8 @@ def collect(mint: str, cg: CoinGecko, rpc: SolanaRPC) -> Evidence:
             anomalous = len(pools) - len(sane)
             ev.put("anomalous_pools", L.derive(
                 "pools claiming more liquidity than the token's total", anomalous, "count", [total],
-                "count(pool.reserve_in_usd > 1.05 * total_reserve_in_usd)", raw_key="cg_pools"))
+                "count(pool.reserve_in_usd > 1.05 * total_reserve_in_usd)", raw_key="cg_pools",
+                calc="anomalous_pools"))
             if anomalous:
                 worst_i = max(pools, key=reserve)[0]
                 take("anomalous_pool_name", "cg_pools", oc, ep_pools, f"/data/{worst_i}/attributes/name",
@@ -210,7 +211,7 @@ def collect(mint: str, cg: CoinGecko, rpc: SolanaRPC) -> Evidence:
     dec = take("chain_decimals", "rpc_mint", src_s, ep_s, info + "decimals", "count", "int", "decimals")
     if raw_sup and dec:
         ev.put("chain_supply", L.derive("on-chain supply (tokens)", raw_sup.value / 10 ** dec.value, "tokens",
-                                        [raw_sup, dec], "supply / 10^decimals"))
+                                        [raw_sup, dec], "supply / 10^decimals", calc="scale_decimals"))
     take("token_program", "rpc_mint", src_s, ep_s, "/result/value/owner", "text", "program", "owner program")
 
     # --- Solana RPC: largest token accounts (optional) -----------------------
@@ -222,7 +223,7 @@ def collect(mint: str, cg: CoinGecko, rpc: SolanaRPC) -> Evidence:
             ev.put("top10_rpc", L.derive("top-10 token accounts share of supply",
                                          100.0 * top10 / float(ev.r["chain_supply"].value), "pct",
                                          [ev.r["chain_supply"]], "100 * sum(top 10 uiAmount) / chain_supply",
-                                         raw_key="rpc_largest"))
+                                         raw_key="rpc_largest", calc="top10_rpc"))
 
     _derive(ev)
     return ev
@@ -232,25 +233,28 @@ def _derive(ev: Evidence) -> None:
     L, r = ev.ledger, ev.r
     if r.get("liquidity") and r.get("fdv") and r["fdv"].value:
         ev.put("liq_to_fdv", L.derive("liquidity / FDV", 100.0 * r["liquidity"].value / r["fdv"].value,
-                                      "pct", [r["liquidity"], r["fdv"]], "100 * total_reserve_in_usd / fdv_usd"))
+                                      "pct", [r["liquidity"], r["fdv"]], "100 * total_reserve_in_usd / fdv_usd",
+                                      calc="pct_ratio"))
     if r.get("volume24") and r.get("liquidity") and r["liquidity"].value:
         ev.put("vol_to_liq", L.derive("24h volume / liquidity", r["volume24"].value / r["liquidity"].value,
-                                      "ratio", [r["volume24"], r["liquidity"]], "volume_usd.h24 / total_reserve_in_usd"))
+                                      "ratio", [r["volume24"], r["liquidity"]], "volume_usd.h24 / total_reserve_in_usd",
+                                      calc="ratio"))
     if r.get("cg_supply") and r.get("chain_supply") and r["chain_supply"].value:
         diff = 100.0 * abs(r["cg_supply"].value - r["chain_supply"].value) / r["chain_supply"].value
         ev.put("supply_diff", L.derive("supply difference CoinGecko vs chain", diff, "pct",
                                        [r["cg_supply"], r["chain_supply"]],
-                                       "100 * |coingecko_supply - chain_supply| / chain_supply"))
+                                       "100 * |coingecko_supply - chain_supply| / chain_supply", calc="pct_abs_diff"))
     ref = r.get("agg_price") or r.get("price")
     if ref and r.get("pool_price") and ref.value:
         div = 100.0 * abs(r["pool_price"].value - ref.value) / ref.value
         ev.put("price_div", L.derive("top-pool price vs reference price", div, "pct", [r["pool_price"], ref],
-                                     "100 * |pool_price - reference_price| / reference_price"))
+                                     "100 * |pool_price - reference_price| / reference_price", calc="pct_abs_diff"))
     if r.get("pool_created"):
         try:
             created = datetime.fromisoformat(str(r["pool_created"].value).replace("Z", "+00:00"))
-            age = (datetime.now(timezone.utc) - created).total_seconds() / 86400
+            as_of = _now()   # one timestamp, stored on the receipt, so the age can be re-computed exactly
+            age = (datetime.fromisoformat(as_of) - created).total_seconds() / 86400
             ev.put("pool_age", L.derive("top pool age", age, "days", [r["pool_created"]],
-                                        "report time - pool_created_at"))
+                                        "receipt time - pool_created_at", calc="age_days", fetched_at=as_of))
         except ValueError:
             pass

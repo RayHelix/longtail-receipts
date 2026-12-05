@@ -67,16 +67,35 @@ def test_stateless_fallbacks_for_serverless_hosting(settings, fake, monkeypatch)
 
     cg, rpc = clients(settings, fake)
     rep = agent.run_report(BONK, settings, cg, rpc, writer="deterministic", include_raw=True)
-    page = render_report(rep)
-    embedded = _json.loads(page.split("id=rcpts>")[1].split("</script>")[0].replace("<\\/", "</"))
+    rid = rep["report_id"]
+    page = render_report(rep)                       # rendered but NOT cached: simulates another instance
+    payload = _json.loads(page.split("id=rcpts>")[1].split("</script>")[0].replace("<\\/", "</"))
+    text_r, sig = payload["receipts_text"], payload["sig"]
+    embedded = _json.loads(text_r)
     assert embedded == _json.loads(_json.dumps(rep["receipts"], default=str))
+    raw_supply = next(r for r in embedded if r["field"] == "supply (base units)")["value"]
+    assert raw_supply > 2 ** 53                      # 64-bit value survives because the text is never re-serialised
 
-    # not cached + receipts supplied by the page -> works
-    res = webapp.gate_check("unknown-id", webapp.GateRequest(text="FDV is $1B [R4].", receipts=embedded))
-    assert res["blocked"] == 1
-    # not cached + nothing supplied -> clear 404
+    # signed page receipts -> accepted
+    res = webapp.gate_check(rid, webapp.GateRequest(text="FDV is $1B [R4].", receipts_text=text_r, sig=sig))
+    assert res["blocked"] == 1 and res["receipts_source"] == "signed-page"
+
+    # forged receipts (make the false FDV "true") with the old signature -> rejected
+    forged = _json.dumps([dict(r, value=1e9) if r["id"] == "R4" else r for r in embedded],
+                         sort_keys=True, separators=(",", ":"))
+    for bad in (webapp.GateRequest(text="FDV is $1B [R4].", receipts_text=forged, sig=sig),
+                webapp.GateRequest(text="FDV is $1B [R4].", receipts_text=text_r),            # no signature
+                webapp.GateRequest(text="FDV is $1B [R4].", receipts_text=text_r, sig="0" * 64)):
+        with pytest.raises(HTTPException) as exc:
+            webapp.gate_check(rid, bad)
+        assert exc.value.status_code == 409
+    # a valid signature for a different report id is not reusable
     with pytest.raises(HTTPException):
+        webapp.gate_check("other-id", webapp.GateRequest(text="x", receipts_text=text_r, sig=sig))
+    # not cached + nothing supplied -> clear 404
+    with pytest.raises(HTTPException) as exc:
         webapp.gate_check("unknown-id", webapp.GateRequest(text="x"))
+    assert exc.value.status_code == 404
 
     # evidence download regenerates for the mint when the report isn't cached
     monkeypatch.setattr(webapp, "run_report",

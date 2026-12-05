@@ -1,9 +1,13 @@
 """FastAPI web app: paste a Solana mint, get a memo where every number has a receipt."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
+import os
 import re
+import secrets
 from collections import OrderedDict
 from threading import Lock
 
@@ -36,6 +40,30 @@ def _recall(report_id: str) -> dict:
     if rep is None:
         raise HTTPException(status_code=404, detail="report expired; run the token again")
     return rep
+
+
+# --- receipts signing ---------------------------------------------------------
+# The playground never trusts receipts sent by the browser on their own. The page
+# carries the server's receipts together with an HMAC; a request is accepted only if
+# the HMAC verifies with this server's key. Set RECEIPTS_SIGNING_KEY so every
+# instance shares the key; otherwise each process uses its own random key, and
+# a request can only be verified by the process that rendered the page.
+_SIGNING_KEY = (os.getenv("RECEIPTS_SIGNING_KEY") or "").encode() or secrets.token_bytes(32)
+
+
+def receipts_text(receipts: list[dict]) -> str:
+    """Exact JSON text the page carries. The browser sends it back untouched (never re-serialised),
+    so values such as 64-bit integer supplies survive byte-for-byte."""
+    return json.dumps(receipts, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def sign_receipts(report_id: str, text: str) -> str:
+    msg = f"{report_id}\n{text}".encode("utf-8")
+    return hmac.new(_SIGNING_KEY, msg, hashlib.sha256).hexdigest()
+
+
+def _signature_ok(report_id: str, text: str, sig: str) -> bool:
+    return bool(sig) and hmac.compare_digest(sign_receipts(report_id, text), sig)
 
 app = FastAPI(title="Receipts", version="0.1.0",
               description="Solana token due diligence where every number has a receipt.")
@@ -158,7 +186,9 @@ def _playground(rep: dict) -> str:
     text = html.escape(rep["grounding"]["published"])
     # The page carries its own receipts, so the check works even on stateless/serverless
     # hosting where the follow-up request may reach an instance without this report cached.
-    receipts_json = json.dumps(rep["receipts"], default=str).replace("</", "<\\/")
+    text_r = receipts_text(rep["receipts"])
+    payload = {"receipts_text": text_r, "sig": sign_receipts(rid, text_r)}
+    receipts_json = json.dumps(payload).replace("</", "<\\/")
     return (
         f"<script type='application/json' id=rcpts>{receipts_json}</script>"
         "<h2>Try to fool the gate</h2><div class=card><p class=muted style='margin-top:0'>"
@@ -171,10 +201,12 @@ def _playground(rep: dict) -> str:
         "o=document.getElementById('go'),s=document.getElementById('gs');"
         "b.onclick=function(){s.textContent='Checking…';"
         f"fetch('/api/gate/{rid}',{{method:'POST',headers:{{'Content-Type':'application/json'}},"
-        "body:JSON.stringify({text:t.value,receipts:JSON.parse(document.getElementById('rcpts').textContent)})})"
+        "body:(function(){var p=JSON.parse(document.getElementById('rcpts').textContent);"
+        "return JSON.stringify({text:t.value,receipts_text:p.receipts_text,sig:p.sig});})()})"
         ".then(function(r){return r.json().then(function(d){"
         "if(!r.ok){s.textContent=d.detail||'error';return;}"
-        "s.textContent=d.numbers_verified+'/'+d.numbers_total+' numbers verified, '+d.blocked+' sentence(s) blocked';"
+        "s.textContent=d.numbers_verified+'/'+d.numbers_total+' numbers verified, '+d.blocked+' sentence(s) blocked'"
+        "+(d.receipts_source==='signed-page'?' (receipts authenticated by server signature)':'');"
         "o.innerHTML='';d.sentences.forEach(function(x){var e=document.createElement('div');"
         "e.className=x.ok?'v':'x';e.textContent=(x.ok?'✓ ':'✗ BLOCKED: ')+x.sentence;"
         "x.numbers.filter(function(n){return n.status!=='verified'}).forEach(function(n){"
@@ -209,8 +241,10 @@ def report_json(mint: str) -> dict:
 
 class GateRequest(BaseModel):
     text: str = Field(..., max_length=20_000)
-    # Optional: the report's receipts as embedded in the page (stateless hosting fallback).
-    receipts: list[dict] | None = Field(default=None, max_length=500)
+    # Optional: the report's receipts as embedded in the page plus the server's HMAC over
+    # them (stateless hosting fallback). Unsigned or altered receipts are rejected.
+    receipts_text: str | None = Field(default=None, max_length=400_000)
+    sig: str | None = Field(default=None, max_length=128)
 
 
 @app.post("/api/gate/{report_id}")
@@ -218,9 +252,17 @@ def gate_check(report_id: str, req: GateRequest) -> dict:
     with _LOCK:
         rep = _CACHE.get(report_id)
     if rep is not None:
-        receipts = rep["receipts"]
-    elif req.receipts:
-        receipts = req.receipts
+        receipts, source = rep["receipts"], "server"          # server copy wins; client data ignored
+    elif req.receipts_text is not None:
+        if not _signature_ok(report_id, req.receipts_text, req.sig or ""):
+            raise HTTPException(status_code=409, detail=(
+                "These receipts could not be authenticated by this server instance "
+                "(missing or invalid signature). Reload the report and try again."))
+        try:
+            receipts = json.loads(req.receipts_text)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail="invalid receipts") from e
+        source = "signed-page"
     else:
         raise HTTPException(status_code=404, detail="report expired; run the token again")
     try:
@@ -229,6 +271,7 @@ def gate_check(report_id: str, req: GateRequest) -> dict:
         raise HTTPException(status_code=422, detail=f"invalid receipts: {e}") from e
     res = grounding.check(req.text, ledger)
     return {
+        "receipts_source": source,
         "numbers_total": res.numbers_total,
         "numbers_verified": res.numbers_verified,
         "blocked": len(res.blocked),

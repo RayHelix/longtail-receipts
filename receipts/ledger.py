@@ -68,6 +68,7 @@ class Receipt:
     pointer: str = ""      # JSON pointer into that response
     transform: str = ""    # TRANSFORMS key applied to the pointed value
     response_sha256: str = ""
+    calc: str = ""         # derived receipts: name of the calculation verify.py re-runs
 
     @property
     def numeric(self) -> float | None:
@@ -98,8 +99,9 @@ class Ledger:
         return r
 
     def derive(self, name: str, value: float, unit: str, inputs: list[Receipt], formula: str,
-               raw_key: str = "") -> Receipt:
-        r = self.add("Derived", "computed locally", name, value, unit, raw_key=raw_key)
+               raw_key: str = "", calc: str = "", fetched_at: str | None = None) -> Receipt:
+        r = self.add("Derived", "computed locally", name, value, unit, raw_key=raw_key, calc=calc,
+                     fetched_at=fetched_at)
         r.inputs = [i.id for i in inputs]
         r.formula = formula
         return r

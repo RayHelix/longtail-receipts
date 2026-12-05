@@ -27,6 +27,7 @@ AI agents that talk about tokens are only useful if their numbers are real. Link
 5. **Provenance you can check offline.** Every raw API response is fingerprinted with SHA-256, and every direct receipt records the JSON pointer it was read from. Download the evidence bundle from any report, then run `python -m receipts verify bundle.json`, with no network. It:
    - re-hashes every raw response,
    - **re-derives each receipt from the raw data**,
+   - **re-computes every derived receipt** (ratios, differences, pool age, anomaly counts) from its inputs,
    - and re-runs the gate to reproduce the published memo.
 6. **It stops at the alert.** Watch mode monitors tokens on its own and reports changes. It never trades, signs or moves funds.
 
@@ -56,7 +57,10 @@ python -m receipts watch <MINT> --once                                        # 
 
 ### See the gate work
 
-- **Try to fool the gate.** Every report page has an editable copy of the memo. Change a number, drop a citation or add a claim, then press **Check with the gate**. Each sentence comes back verified or blocked, with the reason ("no receipt cited" or "does not match the cited receipt(s)"). Checks run against that report's receipts (`POST /api/gate/{report_id}`).
+- **Try to fool the gate.** Every report page has an editable copy of the memo. Change a number, drop a citation or add a claim, then press **Check with the gate**. Each sentence comes back verified or blocked, with the reason ("no receipt cited" or "does not match the cited receipt(s)"). Checks run against that report's receipts (`POST /api/gate/{report_id}`). The browser is never trusted with receipts:
+  - The server uses its own copy when it has one.
+  - Otherwise, for example when a serverless request lands on another instance, it accepts the receipts embedded in the page only if they carry this server's **HMAC signature**. Edited or unsigned receipts get `409`.
+  - To let every instance verify the signature, set `RECEIPTS_SIGNING_KEY` to the same random value on all of them. Without it, each process signs with its own random key.
 - **Gate test.** Open `/report?mint=<MINT>&gate_test=true`, or click **Run gate test** under any report. It injects two clearly labelled false sentences into a real report: one has a number with no citation, and one cites a real receipt with a value 10× too large. Both are blocked.
 
 ![Gate test: two injected false claims are blocked](docs/screenshots/2-gate-test-blocks-false-claims.jpg)
@@ -67,10 +71,10 @@ python -m receipts watch <MINT> --once                                        # 
 python -m receipts report <MINT> --bundle bonk.json     # or click "Evidence bundle" on a report page
 python -m receipts verify bonk.json                     # no network needed
 # VERIFIED: 5 raw responses hash-checked, 35 receipts re-derived from raw data,
-#           8 derived receipts checked, gate re-run 14/14 (matches)
+#           8/8 derived receipts re-computed, gate re-run 14/14 (matches)
 ```
 
-Edit any raw response, receipt value or memo line in the bundle, and `verify` fails, naming the problem. The test suite checks all three kinds of tampering.
+Edit any raw response, any receipt value (direct or derived) or any memo line in the bundle, and `verify` fails, naming the problem. The test suite checks each kind of tampering.
 
 ### Reliability
 
@@ -151,7 +155,7 @@ mint ─▶ collect.py ─ parallel fetch ─▶ raw responses (SHA-256) ─▶ 
 ## Tests
 
 ```bash
-python -m pytest -q        # 30 tests, offline (recorded fixtures), about 1 s
+python -m pytest -q        # 33 tests, offline (recorded fixtures), about 2 s
 ```
 
 CI runs the suite on Python 3.10–3.13 on every push, and checks that the app starts and serves `/healthz`. The tests cover:

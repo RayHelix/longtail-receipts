@@ -110,13 +110,13 @@ CoinGecko data is the core of every report. All of these appear as receipts:
 |---|---|
 | `/onchain/networks/solana/tokens/{address}` | price, FDV, market cap, total DEX liquidity (`total_reserve_in_usd`), 24h volume, total supply |
 | `/onchain/networks/solana/tokens/{address}/info` | holder count, **top-10 holder share**, CoinGecko's mint/freeze-authority flags, GT score, honeypot flag |
-| `/onchain/networks/solana/tokens/{address}/pools` | deepest pool (name, DEX, liquidity, price, 24h change, creation date) and **spoofed-pool detection** |
+| `/onchain/networks/solana/tokens/{address}/pools` | deepest pool (name, DEX, liquidity, price, 24h change, creation date) and **detection of pools reporting implausible reserves** |
 | `/coins/solana/contract/{address}` | aggregated price, market cap, volume, 24h/7d/30d change, categories (when listed) |
 
 - **Key handling.** With `COINGECKO_API_KEY` set, onchain calls go to `pro-api.coingecko.com/api/v3/onchain/...` (or the demo base with a demo key). Without a key, they go to CoinGecko's public GeckoTerminal API, which returns the same JSON shape. Keys are sent only as headers and never appear in receipts.
 - **Attribution.** Every page shows "Market and onchain data provided by CoinGecko" with a link. Receipts link to the endpoint that produced them.
 
-**A real example the checks caught (USDC, 4 Dec 2026).** CoinGecko's pool list for USDC was dominated by pools of impostor tokens named "MONERO", "STELLAR", "TAO" and so on. Each claimed billions in reserves, more than USDC's entire DEX liquidity ($303M). Receipts excludes pools that claim more liquidity than the token's total, reports how many it dropped, and picks the real deepest pool (SOL / USDC).
+**A real example the checks caught (USDC, 4 Dec 2026).** On page 1 of CoinGecko's pool list for USDC, most pools (paired with tokens named "MONERO", "STELLAR", "TAO" and so on) reported reserves of billions of dollars. That's far more than USDC's total reported DEX liquidity ($303M). Receipts treats a pool that reports more liquidity than the token's total as anomalous, excludes it, reports how many it dropped, and picks the deepest remaining pool (SOL / USDC). It doesn't decide whether those pools are fraudulent; it only refuses to treat their numbers as the token's liquidity.
 
 **Scope of the figures.** The FDV, liquidity and volume come from CoinGecko's *Solana* onchain data, so they cover Solana only. The market cap and the 24h/7d/30d price changes come from CoinGecko's aggregated data across all chains and markets. For a multichain asset like USDC, the market cap (about $69B) is therefore much larger than the Solana-only FDV (about $8B). The memo says so and cites the number of chains CoinGecko lists.
 
@@ -174,7 +174,7 @@ CI runs the suite on Python 3.10–3.13 on every push, and checks that the app s
 - the gate: verified, uncited, wrong value, wrong unit and wrong sign, plus windows, ranks, dates and receipted names that are not claims. Numbers inside other quoted text are still treated as claims;
 - a fully grounded fixture report;
 - a synthetic high-risk token where the chain contradicts CoinGecko;
-- a spoofed-pool regression;
+- a regression test for pools reporting implausible reserves;
 - a simulated Claude memo with invented numbers, which is blocked;
 - the fallback when Claude fails;
 - API-key leakage, for both the CoinGecko key and an RPC URL key;
